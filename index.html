@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blue Bird</title>
+    <style>
+        /* Center the game on the screen */
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #222;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+        }
+        #gameCanvas {
+            border: 2px solid #fff;
+            background-image: url(blue\ sky\ pixelated.jpg);
+            background-size: 100% 100%;
+
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas" width="400" height="600"></canvas>
+
+<script>
+// ====== CUSTOMIZE THIS ======
+// Fill in your own phrases below (replace the placeholder "text" strings).
+// "delay" is how many milliseconds AFTER THE PREVIOUS PHRASE this one appears.
+// The audio file should sit in the same folder as this HTML file.
+const GAME_OVER_AUDIO_SRC = "tiktokio.com1784713013_EW9dMErtfl1EwTJIgLEy.mp3"; // e.g. "my-song.mp3"
+
+const GAME_OVER_PHRASES = [
+    { text: "...", delay: 900 },
+    { text: ".....", delay: 800 },
+    { text: "...", delay: 1000 },
+    { text: "Oh, woah-ooh-oh", delay: 1000 },
+    { text: "Huwag na huwag", delay: 5000 },
+    { text: "Mong sasabihin", delay: 1500 },
+    { text: "Na hindi mo nadama", delay: 4000 },
+    { text: "Itong........", delay: 2000 },
+    { text: "Pag-ibig kong handang", delay: 1000 },
+    { text: "Ibigay kahit pa ", delay: 3000 },
+    { text: "Ang kalayaan mo.....", delay: 2000 },
+];
+
+// ---- Bird & Pipe images ----
+// Put these image files in the same folder as this HTML file.
+// Recommended: PNG with transparent background works best.
+const BIRD_IMAGE_SRC = "Gemini_Generated_Image_aq2y6iaq2y6iaq2y-removebg-preview.png";
+const PIPE_IMAGE_SRC = "Pipe.jpg";
+// The top pipe reuses the same image, flipped vertically, so you only need one pipe image.
+// =============================
+
+const birdImage = new Image();
+birdImage.src = BIRD_IMAGE_SRC;
+
+const pipeImage = new Image();
+pipeImage.src = PIPE_IMAGE_SRC;
+
+const gameOverAudio = new Audio(GAME_OVER_AUDIO_SRC);
+gameOverAudio.volume = 0.8;
+let audioPlayedThisGameOver = false;
+
+// Tracks the phrase-reveal sequence
+let phraseTimeouts = [];
+let currentPhrase = ""; // only the current phrase is shown, not a running accumulation
+
+function startPhraseSequence() {
+    let cumulativeDelay = 0;
+    currentPhrase = "";
+    GAME_OVER_PHRASES.forEach(function(phrase, index) {
+        cumulativeDelay += phrase.delay;
+        const t = setTimeout(function() {
+            currentPhrase = phrase.text;
+        }, cumulativeDelay);
+        phraseTimeouts.push(t);
+    });
+}
+
+function clearPhraseSequence() {
+    phraseTimeouts.forEach(function(t) { clearTimeout(t); });
+    phraseTimeouts = [];
+    currentPhrase = "";
+}
+
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// Game Variables
+let birdY = 300;
+let birdX = 50;
+let birdRadius = 12; // still used for collision detection
+let birdWidth = 40;  // visual size of the bird image
+let birdHeight = 40;
+let gravity = 0.25;
+let velocity = 0;
+let jump = -5.5;
+let score = 0;
+let gameOver = false;
+let gameStarted = false; // true once the player presses Play
+
+// Pipe Variables
+let pipes = [];
+let pipeWidth = 60;
+let pipeGap = 130;
+let pipeSpeed = 2;
+let frameCount = 0;
+
+// Listen for jumps (Spacebar, Up Arrow, or Click/Tap)
+document.addEventListener("keydown", function(e) {
+    if (e.code === "Space" || e.code === "ArrowUp") {
+        resetOrJump();
+    }
+});
+canvas.addEventListener("click", resetOrJump);
+
+function resetOrJump() {
+    if (!gameStarted) {
+        gameStarted = true;
+        return;
+    }
+    if (gameOver) {
+        resetGame();
+    } else {
+        velocity = jump;
+    }
+}
+
+function resetGame() {
+    birdY = 300;
+    velocity = 0;
+    pipes = [];
+    score = 0;
+    gameOver = false;
+    frameCount = 0;
+    audioPlayedThisGameOver = false;
+    gameOverAudio.pause();
+    gameOverAudio.currentTime = 0;
+    clearPhraseSequence();
+    // loop() is already running continuously (see loop()), no need to start a new one
+}
+
+function spawnPipe() {
+    // Generate a random height for the top pipe
+    let minHeight = 50;
+    let maxHeight = canvas.height - pipeGap - minHeight;
+    let topPipeHeight = Math.floor(Math.random() * (maxHeight - minHeight + 1)) + minHeight;
+
+    pipes.push({
+        x: canvas.width,
+        top: topPipeHeight,
+        bottom: canvas.height - (topPipeHeight + pipeGap),
+        passed: false
+    });
+}
+
+function update() {
+    if (!gameStarted) return;
+    if (gameOver) return;
+
+    // Apply gravity to bird
+    velocity += gravity;
+    birdY += velocity;
+
+    // Floor and Ceiling Collision
+    if (birdY + birdRadius >= canvas.height || birdY - birdRadius <= 0) {
+        gameOver = true;
+    }
+
+    // Spawn pipes every 120 frames
+    if (frameCount % 120 === 0) {
+        spawnPipe();
+    }
+    frameCount++;
+
+    // Move and handle pipes
+    for (let i = pipes.length - 1; i >= 0; i--) {
+        pipes[i].x -= pipeSpeed;
+
+        // Collision detection
+        if (
+            birdX + birdRadius > pipes[i].x && 
+            birdX - birdRadius < pipes[i].x + pipeWidth
+        ) {
+            // Check top or bottom pipe hit
+            if (birdY - birdRadius < pipes[i].top || birdY + birdRadius > canvas.height - pipes[i].bottom) {
+                gameOver = true;
+            }
+        }
+
+        // Score tracking
+        if (!pipes[i].passed && pipes[i].x + pipeWidth < birdX) {
+            score++;
+            pipes[i].passed = true;
+        }
+
+        // Remove off-screen pipes
+        if (pipes[i].x + pipeWidth < 0) {
+            pipes.splice(i, 1);
+        }
+    }
+
+    // Play the game-over audio + start the timed phrase reveal, once, right when the game ends
+    if (gameOver && !audioPlayedThisGameOver) {
+        audioPlayedThisGameOver = true;
+        gameOverAudio.currentTime = 0;
+        gameOverAudio.play().catch(function(err) {
+            console.log("Audio couldn't autoplay (browsers often block this until a click):", err);
+        });
+        startPhraseSequence();
+    }
+}
+
+function draw() {
+    // Clear canvas
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Start Screen (shown before the player presses Play)
+    if (!gameStarted) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 32px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("Blue Bird", canvas.width / 2, canvas.height / 2 - 100);
+
+        // Play button (triangle inside a circle)
+        const btnX = canvas.width / 2;
+        const btnY = canvas.height / 2;
+        const btnRadius = 45;
+
+        ctx.beginPath();
+        ctx.arc(btnX, btnY, btnRadius, 0, Math.PI * 2);
+        ctx.fillStyle = "#2ecc71";
+        ctx.fill();
+        ctx.strokeStyle = "#27ae60";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.closePath();
+
+        // Triangle "play" icon, slightly offset right so it looks visually centered
+        ctx.beginPath();
+        ctx.moveTo(btnX - 15, btnY - 22);
+        ctx.lineTo(btnX - 15, btnY + 22);
+        ctx.lineTo(btnX + 25, btnY);
+        ctx.closePath();
+        ctx.fillStyle = "#fff";
+        ctx.fill();
+
+        ctx.font = "18px Arial";
+        ctx.fillText("Click or Press Space to Play", canvas.width / 2, btnY + 90);
+        return; // don't draw the rest of the game until it's started
+    }
+
+    // Draw Bird (image, rotated slightly based on velocity for a nice flappy feel)
+    ctx.save();
+    ctx.translate(birdX, birdY);
+    const rotation = Math.max(-0.5, Math.min(0.9, velocity * 0.08));
+    ctx.rotate(rotation);
+    if (birdImage.complete && birdImage.naturalWidth > 0) {
+        ctx.drawImage(birdImage, -birdWidth / 2, -birdHeight / 2, birdWidth, birdHeight);
+    } else {
+        // Fallback circle if the image hasn't loaded (e.g. wrong filename)
+        ctx.beginPath();
+        ctx.arc(0, 0, birdRadius, 0, Math.PI * 2);
+        ctx.fillStyle = "#f39c12";
+        ctx.fill();
+        ctx.strokeStyle = "#d35400";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.closePath();
+    }
+    ctx.restore();
+
+    // Draw Pipes (image-based; top pipe is the same image flipped vertically)
+    for (let i = 0; i < pipes.length; i++) {
+        if (pipeImage.complete && pipeImage.naturalWidth > 0) {
+            // Bottom pipe: drawn normally, anchored at the bottom of the canvas
+            ctx.drawImage(
+                pipeImage,
+                pipes[i].x, canvas.height - pipes[i].bottom,
+                pipeWidth, pipes[i].bottom
+            );
+
+            // Top pipe: flip vertically so it points downward from the top of the canvas
+            ctx.save();
+            ctx.translate(pipes[i].x + pipeWidth / 2, pipes[i].top / 2);
+            ctx.scale(1, -1);
+            ctx.drawImage(
+                pipeImage,
+                -pipeWidth / 2, -pipes[i].top / 2,
+                pipeWidth, pipes[i].top
+            );
+            ctx.restore();
+        } else {
+            // Fallback rectangles if the image hasn't loaded (e.g. wrong filename)
+            ctx.fillStyle = "#2ecc71";
+            ctx.strokeStyle = "#27ae60";
+            ctx.lineWidth = 3;
+            ctx.fillRect(pipes[i].x, 0, pipeWidth, pipes[i].top);
+            ctx.strokeRect(pipes[i].x, 0, pipeWidth, pipes[i].top);
+            ctx.fillRect(pipes[i].x, canvas.height - pipes[i].bottom, pipeWidth, pipes[i].bottom);
+            ctx.strokeRect(pipes[i].x, canvas.height - pipes[i].bottom, pipeWidth, pipes[i].bottom);
+        }
+    }
+
+    // Draw Score
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 30px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText(score, canvas.width / 2, 60);
+
+    // Draw Game Over Screen
+    if (gameOver) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 40px Arial";
+        ctx.fillText("GAME OVER", canvas.width / 2, canvas.height / 2 - 20);
+
+        // Only the current phrase is shown, centered, so it never piles up or covers the screen
+        ctx.font = "italic 20px Arial";
+        ctx.fillText(currentPhrase, canvas.width / 2, canvas.height / 2 + 20);
+
+        ctx.font = "20px Arial";
+        ctx.fillText("Press Space or Click to Restart", canvas.width / 2, canvas.height / 2 + 90);
+    }
+}
+
+// Simple word-wrap helper so longer lyric lines don't overflow the canvas
+function wrapText(text, x, y, maxWidth, lineHeight) {
+    const words = text.split(" ");
+    let line = "";
+    let lines = [];
+
+    for (let n = 0; n < words.length; n++) {
+        const testLine = line + words[n] + " ";
+        const testWidth = ctx.measureText(testLine).width;
+        if (testWidth > maxWidth && n > 0) {
+            lines.push(line);
+            line = words[n] + " ";
+        } else {
+            line = testLine;
+        }
+    }
+    lines.push(line);
+
+    for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i].trim(), x, y + i * lineHeight);
+    }
+}
+
+function loop() {
+    update();
+    draw();
+    // Keep animating even after game over, so the phrase reveal animates in real time
+    requestAnimationFrame(loop);
+}
+
+// Start the game loop initially
+loop();
+</script>
+</body>
+</html>
